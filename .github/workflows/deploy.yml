@@ -1,0 +1,81 @@
+name: CI/CD Pipeline — Car Service Tracker
+
+on:
+  push:
+    branches: [ main, ipr2, ipr22 ]
+  pull_request:
+    branches: [ main, ipr2, ipr22 ]
+
+jobs:
+  build-test-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Выгрузка кода репозитория
+        uses: actions/checkout@v4
+
+      - name: 2. Установка Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 3. Установка зависимостей Backend
+        run: npm ci
+
+      - name: 4. Статический анализ кода (ESLint)
+        run: npm run lint
+
+      - name: 5. Запуск автоматических тестов (Jest)
+        run: npm test
+
+      - name: 6. Установка зависимостей и сборка Frontend (Vite + React)
+        working-directory: ./client
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: 7. Автоматический деплой Backend на Render
+        if: github.event_name == 'push'
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK"
+            echo "Render deploy triggered!"
+          fi
+
+      - name: 8. Автоматический деплой Frontend на Vercel
+        if: github.event_name == 'push'
+        env:
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then
+            curl -fsS -X POST "$VERCEL_DEPLOY_HOOK"
+            echo "Vercel deploy triggered!"
+          fi
+
+      - name: 9. Отправка уведомления в Telegram (Успех / Провал)
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            if [ "$JOB_STATUS" = "success" ]; then
+              ICON="✅"
+              TITLE="CI/CD Сборка и деплой УСПЕШНЫ"
+            else
+              ICON="❌"
+              TITLE="CI/CD Сборка ПРОВАЛЕНА"
+            fi
+            TEXT="${ICON} *${TITLE}*%0AРепозиторий: ${{ github.repository }}%0AВетка: ${{ github.ref_name }}%0AАвтор: ${{ github.actor }}%0AКоммит: ${{ github.sha }}"
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d chat_id="${TELEGRAM_CHAT_ID}" \
+              -d text="${TEXT}" \
+              -d parse_mode="Markdown" > /dev/null
+          fi

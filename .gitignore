@@ -1,0 +1,9 @@
+node_modules/
+.env
+node_modules/
+client/node_modules/
+client/dist/
+logs/
+.env
+client/.env
+repomix-output.xml
